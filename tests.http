@@ -1,0 +1,269 @@
+@baseUrl = http://localhost:3000
+# Id du profil de client2@test.tn : à lire dans GET /api/customers (scénario 16)
+@otherCustomerId = 3
+
+### ============================================================
+### 1. Inscription client (le rôle est CLIENT)
+### ============================================================
+# @name registerClient
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "firstName": "Ali",
+  "lastName": "Ben Salah",
+  "email": "client{{$randomInt 1000 99999}}@test.tn",
+  "password": "Secret123",
+  "phone": "20123456",
+  "licenseNumber": "LIC{{$randomInt 100000 999999}}"
+}
+
+### ============================================================
+### 2. Inscription avec "role": "ADMIN" : le rôle reste CLIENT
+### ============================================================
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "firstName": "Sana",
+  "lastName": "Trabelsi",
+  "email": "promo{{$randomInt 1000 99999}}@test.tn",
+  "password": "Secret123",
+  "phone": "98123456",
+  "licenseNumber": "LIC{{$randomInt 100000 999999}}",
+  "role": "ADMIN"
+}
+
+### ============================================================
+### Connexion admin (compte créé avec le script de démonstration)
+### ============================================================
+# @name loginAdmin
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@locacar.tn",
+  "password": "Admin12345"
+}
+
+### ============================================================
+### 3. Connexion valide : 200, access token et cookie refreshToken
+### ============================================================
+# @name loginClient
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{registerClient.request.body.$.email}}",
+  "password": "Secret123"
+}
+
+### ============================================================
+### 5. Véhicules sans token : 401
+### ============================================================
+GET {{baseUrl}}/api/vehicles
+
+### ============================================================
+### 6. Véhicules avec token CLIENT : 200 (data + pagination)
+### ============================================================
+GET {{baseUrl}}/api/vehicles
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+
+### ============================================================
+### 7. Création de véhicule par un CLIENT : 403
+### ============================================================
+POST {{baseUrl}}/api/vehicles
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "brand": "Peugeot",
+  "model": "208",
+  "registration": "TN{{$randomInt 100000 999999}}",
+  "category": "COMPACT",
+  "dailyPrice": 40,
+  "year": 2021,
+  "agencyId": 1
+}
+
+### ============================================================
+### 8. Prix négatif par ADMIN : 400
+### ============================================================
+POST {{baseUrl}}/api/vehicles
+Authorization: Bearer {{loginAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "brand": "Peugeot",
+  "model": "208",
+  "registration": "TN{{$randomInt 100000 999999}}",
+  "category": "COMPACT",
+  "dailyPrice": -10,
+  "year": 2021,
+  "agencyId": 1
+}
+
+### ============================================================
+### 9a. Création valide par ADMIN : 201 (génère l'immatriculation)
+### ============================================================
+# @name createVehicle
+POST {{baseUrl}}/api/vehicles
+Authorization: Bearer {{loginAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "brand": "Peugeot",
+  "model": "208",
+  "registration": "TN{{$randomInt 100000 999999}}",
+  "category": "COMPACT",
+  "dailyPrice": 40,
+  "year": 2021,
+  "agencyId": 1
+}
+
+### ============================================================
+### 9b. Même immatriculation : 409
+### ============================================================
+POST {{baseUrl}}/api/vehicles
+Authorization: Bearer {{loginAdmin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "brand": "Peugeot",
+  "model": "208",
+  "registration": "{{createVehicle.request.body.$.registration}}",
+  "category": "COMPACT",
+  "dailyPrice": 40,
+  "year": 2021,
+  "agencyId": 1
+}
+
+### ============================================================
+### 10. Réservation d'un véhicule inexistant : 404
+### ============================================================
+POST {{baseUrl}}/api/reservations
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "vehicleId": 999999,
+  "startDate": "2027-03-10T00:00:00Z",
+  "endDate": "2027-03-15T00:00:00Z"
+}
+
+### ============================================================
+### 11. Dates inversées : 400
+### ============================================================
+POST {{baseUrl}}/api/reservations
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "vehicleId": {{createVehicle.response.body.id}},
+  "startDate": "2027-03-15T00:00:00Z",
+  "endDate": "2027-03-10T00:00:00Z"
+}
+
+### ============================================================
+### 13. Réservation valide : 201, statut PENDING
+### ============================================================
+# @name reservationOk
+POST {{baseUrl}}/api/reservations
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "vehicleId": {{createVehicle.response.body.id}},
+  "startDate": "2027-03-10T00:00:00Z",
+  "endDate": "2027-03-15T00:00:00Z"
+}
+
+### ============================================================
+### 12. Chevauchement (12 → 14 mars) : 409
+### ============================================================
+POST {{baseUrl}}/api/reservations
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "vehicleId": {{createVehicle.response.body.id}},
+  "startDate": "2027-03-12T00:00:00Z",
+  "endDate": "2027-03-14T00:00:00Z"
+}
+
+### ============================================================
+### 14. Annulation de la réservation : 200, statut CANCELLED
+### ============================================================
+PATCH {{baseUrl}}/api/reservations/{{reservationOk.response.body.id}}/cancel
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+
+### ============================================================
+### 15. Même période après annulation : 201
+### ============================================================
+POST {{baseUrl}}/api/reservations
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "vehicleId": {{createVehicle.response.body.id}},
+  "startDate": "2027-03-10T00:00:00Z",
+  "endDate": "2027-03-15T00:00:00Z"
+}
+
+### ============================================================
+### 16. Profil d'un autre client par un CLIENT : 403
+### ============================================================
+GET {{baseUrl}}/api/customers/{{otherCustomerId}}
+Authorization: Bearer {{loginClient.response.body.accessToken}}
+
+### ============================================================
+### 18. Réservations récentes, limit=5 : au plus 5, triées
+### ============================================================
+GET {{baseUrl}}/api/reservations/recent?limit=5
+Authorization: Bearer {{loginAdmin.response.body.accessToken}}
+
+### ============================================================
+### 17. Déconnexion : 204 (cookie refreshToken de loginClient)
+### ============================================================
+POST {{baseUrl}}/api/auth/logout
+Cookie: {{loginClient.response.headers.Set-Cookie}}
+
+### ============================================================
+### 4. Limite de connexion : 429 à la 6e tentative
+### À exécuter SEULE, après avoir redémarré le serveur
+### (les connexions du fichier principal comptent dans la limite)
+### ============================================================
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
+
+###
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
+
+###
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
+
+###
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
+
+###
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
+
+### 6e tentative : attendu 429
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@locacar.tn", "password": "mauvais" }
